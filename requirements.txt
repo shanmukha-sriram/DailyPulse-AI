@@ -1,0 +1,8 @@
+feedparser
+requests==2.34.2
+trafilatura
+python-dotenv
+pydantic
+groq
+openai-agents
+APScheduler==3.11.3

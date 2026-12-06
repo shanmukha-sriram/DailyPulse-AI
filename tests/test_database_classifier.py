@@ -1,0 +1,3 @@
+from tools.classifier import classify_stored_articles
+
+classify_stored_articles(limit=10)

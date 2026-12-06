@@ -1,0 +1,3 @@
+from tools.importance_scorer import score_stored_articles
+
+score_stored_articles()
