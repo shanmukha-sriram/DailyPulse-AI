@@ -1,5 +1,6 @@
 from agents import Runner
 import logging
+import html
 from daily_agents.researcher_agent import researcher_agent
 from daily_agents.analyst_agent import analyst_agent
 from daily_agents.summarizer_agent import summarizer_agent
@@ -8,6 +9,7 @@ import sqlite3
 from tools.request_pacing import RequestPacer
 from tools.database import DB_PATH, save_article_reports, log_api_error
 from tools.telegram_bot import send_telegram_message
+
 
 # ==========================================
 # PROVIDER REQUEST PACING
@@ -18,6 +20,7 @@ groq_pacer = RequestPacer(min_interval_seconds=1.0)
 openrouter_pacer = RequestPacer(min_interval_seconds=1.0)
 
 logger = logging.getLogger(__name__)
+
 
 async def generate_news_digest(article):
 
@@ -38,6 +41,9 @@ async def generate_news_digest(article):
     SOURCE:
     {article["source"]}
 
+    ORIGINAL ARTICLE URL:
+    {article["url"]}
+
     CATEGORY:
     {article["category"]}
 
@@ -52,13 +58,14 @@ async def generate_news_digest(article):
     """
 
     research_result = await run_agent_with_retry(
-    pacer=groq_pacer,
-    agent=researcher_agent,
-    agent_input=article_input,
-    article_id=article["id"],
-    agent_name="Researcher",
-    provider="Groq"
-)
+        pacer=groq_pacer,
+        agent=researcher_agent,
+        agent_input=article_input,
+        article_id=article["id"],
+        agent_name="Researcher",
+        provider="Groq"
+    )
+
     research_report = research_result.final_output
 
     print("Research completed!")
@@ -74,15 +81,15 @@ async def generate_news_digest(article):
     RESEARCH REPORT:
     {research_report}
     """
-    analysis_result = await run_agent_with_retry(
-    pacer=openrouter_pacer,
-    agent=analyst_agent,
-    agent_input=analyst_input,
-    article_id=article["id"],
-    agent_name="Analyst",
-    provider="OpenRouter"
-    )
 
+    analysis_result = await run_agent_with_retry(
+        pacer=openrouter_pacer,
+        agent=analyst_agent,
+        agent_input=analyst_input,
+        article_id=article["id"],
+        agent_name="Analyst",
+        provider="OpenRouter"
+    )
 
     analysis_report = analysis_result.final_output
 
@@ -102,14 +109,16 @@ async def generate_news_digest(article):
     ANALYSIS REPORT:
     {analysis_report}
     """
+
     summary_result = await run_agent_with_retry(
-    pacer=openrouter_pacer,
-    agent=summarizer_agent,
-    agent_input=summarizer_input,
-    article_id=article["id"],
-    agent_name="Summarizer",
-    provider="OpenRouter"
+        pacer=openrouter_pacer,
+        agent=summarizer_agent,
+        agent_input=summarizer_input,
+        article_id=article["id"],
+        agent_name="Summarizer",
+        provider="OpenRouter"
     )
+
     news_summary = summary_result.final_output
 
     print("Summary completed!")
@@ -120,6 +129,7 @@ async def generate_news_digest(article):
         "article_id": article["id"],
         "title": title,
         "source": article["source"],
+        "url": article["url"],
         "category": article["category"],
         "importance_score": article["importance_score"],
         "research_report": research_report,
@@ -137,24 +147,27 @@ async def process_top_articles(limit=6):
     cursor = connection.cursor()
 
     cursor.execute("""
-        SELECT a.id, a.title, a.source, a.description,
-            a.content, a.category, a.importance_score
-
+        SELECT
+            a.id,
+            a.title,
+            a.source,
+            a.url,
+            a.description,
+            a.content,
+            a.category,
+            a.importance_score
         FROM articles a
-
-        LEFT JOIN article_reports r
-        ON a.id = r.article_id
-
+        LEFT JOIN article_reports r ON a.id = r.article_id
         WHERE a.category IS NOT NULL
-        AND a.importance_score IS NOT NULL
-        AND r.article_id IS NULL
-
+          AND a.importance_score IS NOT NULL
+          AND a.duplicate_of IS NULL
+          AND r.article_id IS NULL
         ORDER BY a.importance_score DESC, a.published_date DESC
-
         LIMIT ?
     """, (limit,))
 
     rows = cursor.fetchall()
+
     connection.close()
 
     print("\n========== DAILY PULSE BATCH PROCESSING ==========")
@@ -170,10 +183,11 @@ async def process_top_articles(limit=6):
             "id": row[0],
             "title": row[1],
             "source": row[2],
-            "description": row[3],
-            "content": row[4],
-            "category": row[5],
-            "importance_score": row[6]
+            "url": row[3],
+            "description": row[4],
+            "content": row[5],
+            "category": row[6],
+            "importance_score": row[7]
         }
 
         print(f"\n\n========== ARTICLE {index}/{len(rows)} ==========")
@@ -219,7 +233,7 @@ async def process_top_articles(limit=6):
 
     if successful_reports:
 
-        telegram_message = "📰 DAILY PULSE AI — NEWS DIGEST\n\n"
+        telegram_message = "📰 <b>DAILY PULSE AI — NEWS DIGEST</b>\n\n"
 
         telegram_message += (
             f"Articles processed: {successful_count}\n\n"
@@ -227,10 +241,28 @@ async def process_top_articles(limit=6):
 
         for index, report in enumerate(successful_reports, start=1):
 
+            safe_title = html.escape(str(report["title"]))
+
+            safe_source = html.escape(str(report["source"]))
+
+            safe_summary = html.escape(str(report["news_summary"]))
+
             telegram_message += (
                 f"━━━━━━━━━━━━━━━━━━\n"
-                f"{index}. {report['title']}\n\n"
-                f"{report['news_summary']}\n\n"
+                f"{index}. <b>{safe_title}</b>\n"
+                f"Source: {safe_source}\n"
+            )
+
+            if report.get("url"):
+
+                safe_url = html.escape(str(report["url"]), quote=True)
+
+                telegram_message += (
+                    f'<a href="{safe_url}">Read original article</a>\n'
+                )
+
+            telegram_message += (
+                f"\n{safe_summary}\n\n"
             )
 
         try:
@@ -239,7 +271,7 @@ async def process_top_articles(limit=6):
 
             print("\nDaily digest delivered to Telegram!")
 
-            logger.info("Daily Digest delivered to Telegram successfuly")
+            logger.info("Daily Digest delivered to Telegram successfully")
 
         except Exception as error:
 
@@ -251,6 +283,7 @@ async def process_top_articles(limit=6):
     else:
 
         print("\nNo successful reports available to send.")
+
 
 async def paced_runner_run(pacer, agent, agent_input):
 

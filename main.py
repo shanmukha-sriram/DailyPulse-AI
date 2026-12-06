@@ -12,6 +12,7 @@ from tools.database import (
     add_category_column,
     add_importance_columns,
     create_reports_table,
+    add_duplicate_column,
     insert_articles
 )
 
@@ -58,6 +59,7 @@ def run_daily_pipeline():
         add_category_column()
         add_importance_columns()
         create_reports_table()
+        add_duplicate_column()
 
         logger.info("Database initialization completed.")
 
@@ -106,10 +108,6 @@ def run_daily_pipeline():
 
         # STEP 6: Detect similar articles
 
-        detect_duplicates()
-
-        logger.info("Duplicate detection completed.")
-
         # STEP 7: Classify unclassified articles
 
         classify_stored_articles(limit=10)
@@ -122,7 +120,13 @@ def run_daily_pipeline():
             "Article classification and importance scoring completed."
         )
 
-        # STEP 9: Process top 6 unprocessed articles
+        # STEP 9: Detect duplicate articles
+
+        detect_duplicates()
+
+        logger.info("Duplicate detection completed.")
+
+        # STEP 10: Process top 6 unprocessed articles
 
         asyncio.run(process_top_articles(limit=6))
 

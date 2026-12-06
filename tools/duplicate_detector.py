@@ -1,17 +1,13 @@
 import sqlite3
-
 from pathlib import Path
 
 from sentence_transformers import SentenceTransformer, util
 
 
-# Database location
 BASE_DIR = Path(__file__).resolve().parent.parent
-
 DB_PATH = BASE_DIR / "database" / "dailypulse.db"
 
 
-# Load embedding model
 print("Loading embedding model...")
 
 model = SentenceTransformer("all-MiniLM-L6-v2")
@@ -19,34 +15,45 @@ model = SentenceTransformer("all-MiniLM-L6-v2")
 print("Embedding model loaded successfully!")
 
 
-def detect_duplicates():
+def detect_duplicates(threshold=0.85):
 
-    # Connect to SQLite
     connection = sqlite3.connect(DB_PATH)
-
     cursor = connection.cursor()
 
-    # Retrieve articles
     cursor.execute("""
-
-        SELECT id, title, source, description, content
-
+        SELECT
+            id,
+            title,
+            source,
+            description,
+            content,
+            importance_score
         FROM articles
-
+        ORDER BY
+            COALESCE(importance_score, 0) DESC,
+            published_date DESC
     """)
 
     articles = cursor.fetchall()
 
-    connection.close()
+    # Clear previous duplicate relationships before recalculating.
+    cursor.execute("UPDATE articles SET duplicate_of = NULL")
 
-    print("\nTotal articles:", len(articles))
+    if len(articles) < 2:
 
-    # Prepare article text
+        connection.commit()
+        connection.close()
+
+        print("Not enough articles for duplicate detection.")
+
+        return
+
+    # Prepare article text for embeddings.
     article_texts = []
 
     for article in articles:
 
-        article_id, title, source, description, content = article
+        _, title, source, description, content, _ = article
 
         text = f"""
         Title: {title}
@@ -56,8 +63,8 @@ def detect_duplicates():
 
         article_texts.append(text)
 
-    # Generate embeddings
-    print("\nGenerating embeddings...")
+    # Generate embeddings.
+    print("\nGenerating article embeddings...")
 
     embeddings = model.encode(
         article_texts,
@@ -65,52 +72,59 @@ def detect_duplicates():
         normalize_embeddings=True
     )
 
-    print("Embeddings generated successfully!")
-
-    # Calculate cosine similarity
+    # Calculate cosine similarity.
     similarity_matrix = util.cos_sim(
         embeddings,
         embeddings
     )
 
-    # Detect similar articles
-    threshold = 0.85
+    # Detect duplicates.
+    retained_indices = []
+    duplicate_count = 0
 
-    duplicate_pairs = []
+    for current_index in range(len(articles)):
 
-    for i in range(len(articles)):
+        duplicate_parent = None
 
-        for j in range(i + 1, len(articles)):
+        for retained_index in retained_indices:
 
-            similarity = similarity_matrix[i][j].item()
+            similarity = similarity_matrix[
+                current_index
+            ][retained_index].item()
 
             if similarity >= threshold:
 
-                duplicate_pairs.append((i, j, similarity))
+                duplicate_parent = articles[retained_index][0]
 
-    # Display results
+                print("\nDuplicate detected!")
+                print("Duplicate:", articles[current_index][1])
+                print("Original:", articles[retained_index][1])
+                print("Similarity:", round(similarity, 3))
+
+                break
+
+        if duplicate_parent is None:
+
+            retained_indices.append(current_index)
+
+        else:
+
+            cursor.execute("""
+                UPDATE articles
+                SET duplicate_of = ?
+                WHERE id = ?
+            """, (
+                duplicate_parent,
+                articles[current_index][0]
+            ))
+
+            duplicate_count += 1
+
+    connection.commit()
+    connection.close()
+
     print("\n========== DUPLICATE DETECTION ==========")
 
-    if duplicate_pairs:
-
-        for i, j, similarity in duplicate_pairs:
-
-            print("\nPotential duplicate detected!")
-
-            print("Article 1:", articles[i][1])
-
-            print("Source 1:", articles[i][2])
-
-            print("Article 2:", articles[j][1])
-
-            print("Source 2:", articles[j][2])
-
-            print("Similarity:", round(similarity, 3))
-
-            print("-" * 60)
-
-    else:
-
-        print("No potential duplicates found.")
-
-    print("\nTotal potential duplicate pairs:", len(duplicate_pairs))
+    print("Articles examined:", len(articles))
+    print("Duplicate articles marked:", duplicate_count)
+    print("Unique articles retained:", len(articles) - duplicate_count)

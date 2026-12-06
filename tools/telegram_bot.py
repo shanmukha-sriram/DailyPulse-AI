@@ -21,23 +21,31 @@ def send_telegram_message(message):
     current_chunk = ""
 
     for line in message.split("\n"):
+
         if len(current_chunk) + len(line) + 1 > 4000:
+
             if current_chunk:
                 chunks.append(current_chunk)
 
             current_chunk = line
+
         else:
+
             current_chunk += ("\n" if current_chunk else "") + line
 
     if current_chunk:
         chunks.append(current_chunk)
 
+    # Send messages to Telegram.
     for chunk in chunks:
+
         response = requests.post(
             url,
             json={
                 "chat_id": CHAT_ID,
-                "text": chunk
+                "text": chunk,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True
             },
             timeout=30
         )
@@ -49,4 +57,6 @@ def send_telegram_message(message):
         if not result.get("ok"):
             raise RuntimeError(f"Telegram API error: {result}")
 
-    print(f"Telegram digest sent successfully! ({len(chunks)} message(s))")
+    print(
+        f"Telegram digest sent successfully! ({len(chunks)} message(s))"
+    )

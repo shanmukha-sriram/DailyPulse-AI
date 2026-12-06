@@ -312,3 +312,28 @@ def log_api_error(
     connection.close()
 
     print("API error saved to database!")
+
+
+def add_duplicate_column():
+
+    connection = sqlite3.connect(DB_PATH)
+    cursor = connection.cursor()
+
+    cursor.execute("PRAGMA table_info(articles)")
+    columns = [column[1] for column in cursor.fetchall()]
+
+    if "duplicate_of" not in columns:
+
+        cursor.execute("""
+            ALTER TABLE articles
+            ADD COLUMN duplicate_of INTEGER
+        """)
+
+        print("Duplicate tracking column added successfully!")
+
+    else:
+
+        print("Duplicate tracking column already exists!")
+
+    connection.commit()
+    connection.close()
