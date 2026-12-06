@@ -1,0 +1,54 @@
+name: DailyPulse AI
+
+on:
+  schedule:
+    - cron: "35 2 * * *"
+
+  workflow_dispatch:
+
+jobs:
+  run-daily-pulse:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install CPU-only PyTorch
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install sentence-transformers
+
+      - name: Create required directories
+        run: |
+          mkdir -p database logs
+
+      - name: Restore database
+        uses: actions/cache@v4
+        with:
+          path: database/dailypulse.db
+          key: dailypulse-db-${{ github.run_id }}
+          restore-keys: |
+            dailypulse-db-
+
+      - name: Run DailyPulse AI
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python -c "from main import run_daily_pipeline; run_daily_pipeline()"
