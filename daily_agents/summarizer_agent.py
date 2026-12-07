@@ -43,7 +43,7 @@ RULES:
 
     model=summarizer_model,
    model_settings=ModelSettings(
-    max_tokens=400,
+    max_tokens=600,
     extra_body={
         "reasoning": {
             "enabled": False
